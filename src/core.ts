@@ -1,3 +1,4 @@
+import {investmentKind} from './investments';
 export type Kind = 'operacional'|'transferência'|'aplicação'|'resgate'|'estorno';
 export type Category={id:string;name:string;color:string;icon:string;parent:string};
 export type Rule={id:string;term:string;category:string;kind:Kind};
@@ -9,7 +10,7 @@ export const uid=()=>crypto.randomUUID();
 export const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 export const normalize=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
 export function cents(s:string):number {if(!/^[+-]?\d+(?:[.,]\d{1,2})?$/.test(s.trim()))throw Error('Valor monetário inválido. Use até duas casas decimais.');const v=s.trim().replace(',','.');const [a,b='']=v.replace(/^[+-]/,'').split('.');const n=(Number(a)*100+Number(b.padEnd(2,'0')))*(v.startsWith('-')?-1:1);if(!Number.isSafeInteger(n)||Math.abs(n)>1e13)throw Error('Valor fora do limite seguro.');return n;}
-export const money=(n:number)=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(n/100);
+export const money=(n:number)=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format((n||0)/100);
 export function safeAmounts(s:State){let absolute=0;for(const n of [...s.transactions.map(t=>t.amount),...s.accounts.map(a=>a.opening)]){absolute+=Math.abs(n);if(!Number.isSafeInteger(absolute))throw Error('O histórico excede o limite de precisão monetária.');}}
 export function validDate(s:string){return /^\d{4}-\d{2}-\d{2}$/.test(s)&&!isNaN(Date.parse(s))&&new Date(s+'T12:00:00Z').toISOString().slice(0,10)===s;}
 const ofxDate=(s:string)=>{const a=s.match(/^(\d{4})(\d{2})(\d{2})(?:\d{6}(?:\.\d+)?(?:\[[^\]]+\])?)?$/);if(!a)throw Error('Data OFX inválida.');const d=`${a[1]}-${a[2]}-${a[3]}`;if(!validDate(d))throw Error('Data inexistente no OFX.');return d;};
@@ -40,7 +41,12 @@ export function emptyState():State {
  const rules=[['SALARIO','1'],['IFOOD','2'],['RESTAURANTE','2'],['SUPERMERCADO','3'],['UBER','4'],['POSTO','5'],['ALUGUEL','6'],['FARMACIA','7'],['NETFLIX','8']].map(([term,category])=>({id:uid(),term,category,kind:'operacional' as Kind}));
  return {version:1,accounts:[],transactions:[],categories,rules,imports:[],settings:{name:'Minhas Finanças',theme:'auto',carry:true,hidden:false,autoCategory:true,lockMinutes:5,backupDays:7,lastBackup:'',exportAuth:false,initialPeriod:'último',lastStart:'',lastEnd:''}};
 }
-export function classify(s:State,description:string){const rule=s.settings.autoCategory?s.rules.find(r=>normalize(description).includes(normalize(r.term))):undefined;return {category:rule?.category||'0',kind:rule?.kind||'operacional' as Kind};}
+export function classify(s:State,description:string,amount?:number){
+ const rule=s.settings.autoCategory?s.rules.find(r=>normalize(description).includes(normalize(r.term))):undefined;
+ let kind=investmentKind(description);
+ if(amount!==undefined&&(kind==='aplicação'&&amount>=0||kind==='resgate'&&amount<=0))kind=undefined;
+ return {category:rule?.category||'0',kind:rule?.kind||kind||'operacional' as Kind};
+}
 export type Plan={parsed:Parsed;newRows:Parsed['transactions'];duplicates:Tx[];ambiguous:{row:Parsed['transactions'][number];existing:Tx}[];internalDuplicates:number};
 export function planImport(s:State,p:Parsed):Plan {
  const newRows:Parsed['transactions']=[],duplicates:Tx[]=[],ambiguous:Plan['ambiguous']=[];let internalDuplicates=0;
@@ -58,7 +64,7 @@ export function applyImport(s:State,plan:Plan,file:string,ambiguousMode:'match'|
  const n=structuredClone(s),p=plan.parsed,id=uid();const rows=[...plan.newRows,...(ambiguousMode==='keep'?plan.ambiguous.map(a=>a.row):[])];
  const linked=[...plan.duplicates,...(ambiguousMode==='match'?plan.ambiguous.map(a=>a.existing):[])];
  linked.forEach(t=>{const tx=n.transactions.find(x=>x.id===t.id)!;tx.sources.push(id);});
- rows.forEach(row=>n.transactions.push({...row,...classify(n,row.description),id:uid(),sources:[id],manual:false,note:''}));
+ rows.forEach(row=>n.transactions.push({...row,...classify(n,row.description,row.amount),id:uid(),sources:[id],manual:false,note:''}));
  const uniqueRows=[...plan.newRows,...plan.duplicates,...plan.ambiguous.map(a=>a.row)];
  const net=uniqueRows.reduce((sum,t)=>sum+t.amount,0);
  n.imports.push({id,file,date:new Date().toISOString(),account:p.account,start:p.start,end:p.end,ledger:p.ledger,asof:p.asof,net,count:p.transactions.length,added:rows.length,duplicates:linked.length+plan.internalDuplicates,ambiguous:plan.ambiguous.length});
@@ -73,7 +79,7 @@ export function totals(s:State,start:string,end:string,carry=true,account='all')
  const initial=accounts.filter(a=>a.openingDate<=start).reduce((v,a)=>v+a.opening,0)+all.filter(t=>t.date<start).reduce((v,t)=>v+t.amount,0);
  const duringOpening=accounts.filter(a=>a.openingDate>start&&a.openingDate<=end).reduce((v,a)=>v+a.opening,0);
  const incoming=rows.filter(t=>t.amount>0).reduce((v,t)=>v+t.amount,0),outgoing=-rows.filter(t=>t.amount<0).reduce((v,t)=>v+t.amount,0);
- const operational=rows.filter(t=>t.kind==='operacional');const revenue=operational.filter(t=>t.amount>0).reduce((v,t)=>v+t.amount,0),expense=-operational.filter(t=>t.amount<0).reduce((v,t)=>v+t.amount,0);
+ const operational=rows.filter(t=>t.kind==='operacional');const revenue=operational.filter(t=>t.amount>0).reduce((v,t)=>v+t.amount,0),expense=operational.filter(t=>t.amount<0).reduce((v,t)=>v-t.amount,0);
  return {rows,initial:carry?initial:0,duringOpening:carry?duringOpening:0,incoming,outgoing,net:incoming-outgoing,final:(carry?initial+duringOpening:0)+incoming-outgoing,revenue,expense,saving:revenue?(revenue-expense)/revenue*100:null};
 }
 export function reconcile(s:State,i:ImportLog){const a=s.accounts.find(a=>a.id===i.account)!;if(i.ledger===null||i.asof!==i.end||a.openingDate>i.start)return {difference:null,provisional:true};const balance=a.opening+s.transactions.filter(t=>t.account===i.account&&t.date>=a.openingDate&&t.date<=i.asof).reduce((v,t)=>v+t.amount,0);return {difference:balance-i.ledger,provisional:a.inferred};}
