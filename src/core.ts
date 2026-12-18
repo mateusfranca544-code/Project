@@ -2,10 +2,10 @@ import {investmentKind,effectiveKind} from './investments';
 export type Kind = 'operacional'|'transferência'|'aplicação'|'resgate'|'estorno';
 export type Category={id:string;name:string;color:string;icon:string;parent:string};
 export type Rule={id:string;term:string;category:string;kind:Kind};
-export type Tx={id:string;account:string;date:string;amount:number;description:string;fitid:string;category:string;kind:Kind;note:string;manual:boolean;sources:string[]};
+export type Tx={payee?:string;id:string;account:string;date:string;amount:number;description:string;fitid:string;category:string;kind:Kind;note:string;manual:boolean;sources:string[]};
 export type Account={id:string;name:string;opening:number;openingDate:string;inferred:boolean};
 export type ImportLog={id:string;file:string;date:string;account:string;start:string;end:string;ledger:number|null;asof:string;net:number;count:number;added:number;duplicates:number;ambiguous:number};
-export type State={version:1;accounts:Account[];transactions:Tx[];categories:Category[];rules:Rule[];imports:ImportLog[];settings:{name:string;theme:string;carry:boolean;hidden:boolean;autoCategory:boolean;lockMinutes:number;backupDays:number;lastBackup:string;exportAuth:boolean;initialPeriod:string;lastStart:string;lastEnd:string}};
+export type State={personLinks?:{person:string;category:string}[];version:1;accounts:Account[];transactions:Tx[];categories:Category[];rules:Rule[];imports:ImportLog[];settings:{name:string;theme:string;carry:boolean;hidden:boolean;autoCategory:boolean;lockMinutes:number;backupDays:number;lastBackup:string;exportAuth:boolean;initialPeriod:string;lastStart:string;lastEnd:string}};
 export const uid=()=>crypto.randomUUID();
 export const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 export const normalize=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
@@ -28,7 +28,7 @@ export function parseOFX(text:string):Parsed {
  const start=ofxDate(tag(text,'DTSTART')),end=ofxDate(tag(text,'DTEND'));if(start>end)throw Error('Período inválido.');
  const blocks=[...text.matchAll(/<STMTTRN>([\s\S]*?)<\/STMTTRN>/gi)];
  if(blocks.length!==(text.match(/<STMTTRN>/gi)||[]).length)throw Error('Movimentação truncada. Nenhum registro foi importado.');
- const transactions=blocks.map(b=>{const date=ofxDate(tag(b[1],'DTPOSTED'));if(date<start||date>end)throw Error('Movimentação fora do período declarado.');return {account,date,amount:cents(tag(b[1],'TRNAMT')),description:tag(b[1],'MEMO')||tag(b[1],'NAME')||'Sem descrição',fitid:tag(b[1],'FITID')};});
+ const transactions=blocks.map(b=>{const date=ofxDate(tag(b[1],'DTPOSTED'));if(date<start||date>end)throw Error('Movimentação fora do período declarado.');return {account,date,amount:cents(tag(b[1],'TRNAMT')),payee:tag(b[1],'NAME'),description:tag(b[1],'MEMO')||tag(b[1],'NAME')||'Sem descrição',fitid:tag(b[1],'FITID')};});
  const ledgerBlock=text.match(/<LEDGERBAL>([\s\S]*?)<\/LEDGERBAL>/i)?.[1];
  const ledger=ledgerBlock?cents(tag(ledgerBlock,'BALAMT')):null;const asof=ledgerBlock?ofxDate(tag(ledgerBlock,'DTASOF')):end;
  return {account,start,end,asof,ledger,transactions};
@@ -40,6 +40,31 @@ export function emptyState():State {
  const categories=names.map((name,i)=>({id:String(i),name,color:colors[i],icon:['○','💼','🍽','🛒','🚗','⛽','⌂','✚','▣','♫','▤','◇'][i],parent:''}));
  const rules=[['SALARIO','1'],['IFOOD','2'],['RESTAURANTE','2'],['SUPERMERCADO','3'],['UBER','4'],['POSTO','5'],['ALUGUEL','6'],['FARMACIA','7'],['NETFLIX','8']].map(([term,category])=>({id:uid(),term,category,kind:'operacional' as Kind}));
  return {version:1,accounts:[],transactions:[],categories,rules,imports:[],settings:{name:'Minhas Finanças',theme:'auto',carry:true,hidden:false,autoCategory:true,lockMinutes:5,backupDays:7,lastBackup:'',exportAuth:false,initialPeriod:'último',lastStart:'',lastEnd:''}};
+}
+// Match whole names only. Keep the original description for reconciliation and exports.
+export function personKey(row:Pick<Tx,'description'|'payee'>){
+ const clean=(value:string)=>normalize(value)
+  .replace(/^TRANSFERENCIA (?:ENVIADA|RECEBIDA) (?:PELO|VIA) PIX\b/,'PIX')
+  .replace(/^PIX TRANSF\s+(.+?[A-Z])\s*\d{2}\/\d{2}$/,'PIX $1')
+  .replace(/^(?:(?:TRANSFERENCIA|PAGAMENTO)\s+)?(?:VIA\s+)?(?:PIX|TED|DOC|TRANSFERENCIA)\b[\s:–-]*(?:(?:ENVIAD[OA]|RECEBID[OA]|REALIZAD[OA]|EFETUAD[OA]|PAGAMENTO|TRANSF)\b[\s:–-]*)?(?:(?:PARA|DE)\b[\s:–-]*)?/,'')
+  .replace(/^\d{2}\/\d{2}(?:\/\d{2,4})?\s+/,'')
+  .replace(/\s+\d{2}\/\d{2}(?:\/\d{2,4})?$/,'')
+  .replace(/\s+[-–]\s+(?:CPF|CNPJ|\*{3}\.|\d{3}\.\d{3}\.\d{3}-|\d{2}\.\d{3}\.\d{3}\/).*$/,'')
+  .trim();
+ const usable=(v:string)=>/[A-Z]{2}/.test(v)&&!/^(SEM DESCRICAO|PAGAMENTO|COMPRA|DEBITO|CREDITO|SAQUE|DEPOSITO|TARIFA|PIX|TRANSFERENCIA|ENVIADO|RECEBIDO|TRANSF|BOLETO|CARTAO|COMPRA DEBITO|PAGAMENTO DE BOLETO)$/.test(v);
+ const memo=clean(row.description),name=clean(row.payee||'');
+ if(usable(name)&&(!usable(memo)||/^(?:REF|ID|DOC|E2E)[: #0-9]/.test(memo)))return name;
+ if(usable(name)&&/^[A-Z]+(?: [A-Z]+)+$/.test(name)&&!/\b(PIX|TRANSFERENCIA|COMPRA|PAGAMENTO|DEBITO|CREDITO|SAQUE|TARIFA|BOLETO|CARTAO|TED|DOC)\b/.test(name)&&!memo.startsWith(name+' '))return name;
+ return usable(memo)?memo:'';
+}
+export function linkPerson(s:State,person:string,category:string){
+ if(!person||category==='0'||!s.categories.some(c=>c.id===category))throw Error('Escolha uma categoria válida.');
+ const next=structuredClone(s);
+ next.personLinks=[...(next.personLinks||[]).filter(l=>l.person!==person),{person,category}];
+ for(const tx of next.transactions){
+  if(tx.category==='0'&&personKey(tx)===person)tx.category=category;
+ }
+ return next;
 }
 export function classify(s:State,description:string,amount?:number){
  const rule=s.settings.autoCategory?s.rules.find(r=>normalize(description).includes(normalize(r.term))):undefined;
@@ -64,7 +89,12 @@ export function applyImport(s:State,plan:Plan,file:string,ambiguousMode:'match'|
  const n=structuredClone(s),p=plan.parsed,id=uid();const rows=[...plan.newRows,...(ambiguousMode==='keep'?plan.ambiguous.map(a=>a.row):[])];
  const linked=[...plan.duplicates,...(ambiguousMode==='match'?plan.ambiguous.map(a=>a.existing):[])];
  linked.forEach(t=>{const tx=n.transactions.find(x=>x.id===t.id)!;tx.sources.push(id);});
- rows.forEach(row=>n.transactions.push({...row,...classify(n,row.description,row.amount),id:uid(),sources:[id],manual:false,note:''}));
+ const links=new Map(n.personLinks?.map(l=>[l.person,l.category]));
+ for(const row of rows){
+  const classification=classify(n,row.description,row.amount);
+  if(classification.category==='0'&&links.size)classification.category=links.get(personKey(row))||'0';
+  n.transactions.push({...row,...classification,id:uid(),sources:[id],manual:false,note:''});
+ }
  const uniqueRows=[...plan.newRows,...plan.duplicates,...plan.ambiguous.map(a=>a.row)];
  const net=uniqueRows.reduce((sum,t)=>sum+t.amount,0);
  n.imports.push({id,file,date:new Date().toISOString(),account:p.account,start:p.start,end:p.end,ledger:p.ledger,asof:p.asof,net,count:p.transactions.length,added:rows.length,duplicates:linked.length+plan.internalDuplicates,ambiguous:plan.ambiguous.length});
@@ -101,8 +131,9 @@ export function validateState(v:unknown):asserts v is State {
  for(const c of s.categories)if(typeof c.name!=='string'||typeof c.icon!=='string'||!/^#[0-9a-f]{6}$/i.test(c.color)||(c.parent&&!s.categories.some(p=>p.id===c.parent&&p.id!==c.id&&!p.parent)))throw Error('Categoria inválida.');
  for(const i of s.imports)if(typeof i.file!=='string'||!validDate(i.start)||!validDate(i.end)||!validDate(i.asof)||i.start>i.end||!s.accounts.some(a=>a.id===i.account)||(i.ledger!==null&&!Number.isSafeInteger(i.ledger))||!Number.isSafeInteger(i.net))throw Error('Histórico de importação inválido.');
  const validKind=(k:string)=>['operacional','transferência','aplicação','resgate','estorno'].includes(k);
- for(const t of s.transactions){const a=s.accounts.find(a=>a.id===t.account);if(!validDate(t.date)||!Number.isSafeInteger(t.amount)||Math.abs(t.amount)>1e13||typeof t.description!=='string'||typeof t.note!=='string'||typeof t.fitid!=='string'||!a||t.date<a.openingDate||typeof t.manual!=='boolean'||!Array.isArray(t.sources)||(!t.manual&&!t.sources.length)||t.sources.some(id=>!s.imports.some(i=>i.id===id&&i.account===t.account))||!s.categories.some(c=>c.id===t.category)||!validKind(t.kind))throw Error('Backup contém movimentação inválida.');}
+ for(const t of s.transactions){const a=s.accounts.find(a=>a.id===t.account);if(!validDate(t.date)||!Number.isSafeInteger(t.amount)||Math.abs(t.amount)>1e13||typeof t.description!=='string'||(t.payee!==undefined&&typeof t.payee!=='string')||typeof t.note!=='string'||typeof t.fitid!=='string'||!a||t.date<a.openingDate||typeof t.manual!=='boolean'||!Array.isArray(t.sources)||(!t.manual&&!t.sources.length)||t.sources.some(id=>!s.imports.some(i=>i.id===id&&i.account===t.account))||!s.categories.some(c=>c.id===t.category)||!validKind(t.kind))throw Error('Backup contém movimentação inválida.');}
  for(const r of s.rules)if(typeof r.term!=='string'||!r.term.trim()||!validKind(r.kind)||!s.categories.some(c=>c.id===r.category))throw Error('Regra inválida.');
+ if(s.personLinks!==undefined&&(!Array.isArray(s.personLinks)||s.personLinks.some(l=>!l||typeof l.person!=='string'||!l.person.trim()||l.category==='0'||!s.categories.some(c=>c.id===l.category))||new Set(s.personLinks.map(l=>l.person)).size!==s.personLinks.length))throw Error('Vínculo de categoria inválido.');
  const p=s.settings;if(typeof p.name!=='string'||!['light','dark','auto'].includes(p.theme)||!['último','mês','ano'].includes(p.initialPeriod)||!Number.isFinite(p.lockMinutes)||p.lockMinutes<1||p.lockMinutes>60||!Number.isFinite(p.backupDays)||p.backupDays<1||p.backupDays>365||[p.carry,p.hidden,p.autoCategory,p.exportAuth].some(v=>typeof v!=='boolean'))throw Error('Configurações inválidas.');safeAmounts(s);
 }
 export function demoState(){const s=emptyState();s.accounts=[{id:'demo',name:'Conta demonstrativa',opening:350000,openingDate:'2026-01-01',inferred:false}];for(let m=1;m<=12;m++){for(const [day,description,amount,category] of [[5,'Salário • exemplo',680000,'1'],[6,'Supermercado • exemplo',-68450,'3'],[8,'Aluguel • exemplo',-180000,'6'],[12,'Restaurante • exemplo',-16800,'2'],[15,'Transporte • exemplo',-24500,'4'],[18,'Assinatura • exemplo',-5590,'8'],[22,'Farmácia • exemplo',-12790,'7'],[25,'Lazer • exemplo',-28000,'9']] as const){s.transactions.push({id:uid(),account:'demo',date:`2026-${String(m).padStart(2,'0')}-${day.toString().padStart(2,'0')}`,description,amount:amount+(amount<0?-(m%3)*1850:0),category,kind:'operacional',fitid:'',note:'Dado fictício',manual:true,sources:[]});}}return s;}

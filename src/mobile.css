@@ -24,3 +24,6 @@ button,input,select{min-height:44px}button svg{flex-shrink:0}input,select,textar
  footer{flex-direction:column;align-items:center;gap:8px;font-size:10px;line-height:1.5}.empty{padding:24px 12px}.empty p{font-size:14px}
 }
 @media(max-width:360px){.app-shell main{padding-left:12px;padding-right:12px}.stat-card h2{font-size:17px}nav button{font-size:9px}}
+
+.header-actions #ofx-action[hidden]{display:none}
+.header-actions #ofx-action{white-space:nowrap}

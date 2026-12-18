@@ -1,8 +1,8 @@
 import Dexie, { type Table } from 'dexie';
-import {type State,validateState} from './core';
+import {type State,validateState,emptyState} from './core';
 type Sealed={iv:string;data:string};
 export type Envelope={format:'minhas-financas';version:1;auth?:'biometric-only';salt?:string;iterations?:number;wrapped?:Sealed;payload:Sealed;biometric?:{id:string;salt:string;wrapped:Sealed}};
-const db=new Dexie('minhas-financas-v1') as Dexie & {vault:Table<{id:string;value:Envelope}>};db.version(1).stores({vault:'id'});
+const db=new Dexie('minhas-financas-v1') as Dexie & {vault:Table<{id:string;value:Envelope;localKey?:CryptoKey}>};db.version(1).stores({vault:'id'});
 const enc=new TextEncoder(),dec=new TextDecoder();
 const bytes=(n:number)=>crypto.getRandomValues(new Uint8Array(n));
 export const b64=(a:ArrayBuffer|Uint8Array)=>btoa(Array.from(new Uint8Array(a)).map(x=>String.fromCharCode(x)).join(''));
@@ -15,7 +15,7 @@ async function open(key:CryptoKey,data:Sealed){return new Uint8Array(await crypt
 export async function createVault(s:State,password:string){if(password.length<10)throw Error('Use uma senha ou PIN com pelo menos 10 caracteres.');const raw=bytes(32),key=await importKey(raw),salt=b64(bytes(16));const envelope:Envelope={format:'minhas-financas',version:1,salt,iterations:600000,wrapped:await seal(await passwordKey(password,salt),raw),payload:await seal(key,enc.encode(JSON.stringify(s)))};raw.fill(0);return {key,envelope};}
 export async function readVault(){return (await db.vault.get('main'))?.value;}
 export async function storeVault(value:Envelope,expected?:Envelope){await db.transaction('rw',db.vault,async()=>{if(expected){const current=await db.vault.get('main');if(JSON.stringify(current?.value)!==JSON.stringify(expected))throw Error('O cofre mudou em outra aba. Bloqueie e abra novamente antes de continuar.');}await db.vault.put({id:'main',value});});}
-export async function clearVault(){await db.vault.clear();}
+export async function clearVault(){await db.vault.delete('main');}
 function validateEnvelope(e:Envelope){if(e?.format!=='minhas-financas'||e.version!==1||e.iterations!==600000||typeof e.salt!=='string'||!e.wrapped?.iv||!e.payload?.data)throw Error('Arquivo de backup inválido ou incompatível.');}
 export async function unlock(e:Envelope,password:string){validateEnvelope(e);try{const key=await importKey(await open(await passwordKey(password,e.salt!,e.iterations),e.wrapped!));const s=JSON.parse(dec.decode(await open(key,e.payload)));validateState(s);return {key,state:s};}catch{throw Error('Senha incorreta ou arquivo corrompido.');}}
 export async function saveState(e:Envelope,key:CryptoKey,s:State){return {...e,payload:await seal(key,enc.encode(JSON.stringify(s)))};}
@@ -34,3 +34,29 @@ export function biometricOnly(e:Envelope):Envelope {if(!e.biometric)throw Error(
 export async function createBiometricVault(s:State){validateState(s);const raw=bytes(32),key=await importKey(raw);raw.fill(0);const e:Envelope={format:'minhas-financas',version:1,auth:'biometric-only',payload:await seal(key,enc.encode(JSON.stringify(s)))};const envelope=await enrollBiometric(e,key);await unlockBiometric(envelope);return {key,envelope:biometricOnly(envelope)};}
 export function portableBackup(e:Envelope){if(e.auth==='biometric-only')return JSON.stringify(biometricOnly(e));const {biometric,...backup}=e;return JSON.stringify(backup);}
 
+
+export async function openDesktop(){
+ return db.transaction('rw',db.vault,async()=>{
+  const row=await db.vault.get('desktop');
+  if(row){
+   if(!row.localKey)throw Error('Chave local indispon?vel.');
+   const state=JSON.parse(dec.decode(await Dexie.waitFor(open(row.localKey,row.value.payload))));
+   validateState(state);
+   return {state,key:row.localKey,envelope:row.value};
+  }
+  const state=emptyState();
+  const key=await Dexie.waitFor(crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']));
+  const payload=await Dexie.waitFor(seal(key,enc.encode(JSON.stringify(state))));
+  const envelope:Envelope={format:'minhas-financas',version:1,payload};
+  await db.vault.add({id:'desktop',value:envelope,localKey:key});
+  return {state,key,envelope};
+ });
+}
+export async function saveDesktop(value:Envelope,previous:Envelope){
+ await db.transaction('rw',db.vault,async()=>{
+  const row=await db.vault.get('desktop');
+  if(!row?.localKey||row.value.payload.data!==previous.payload.data)throw Error('Dados alterados em outra aba. Recarregue a p?gina.');
+  await db.vault.put({...row,value});
+ });
+}
+export const clearDesktop=()=>db.vault.delete('desktop');
