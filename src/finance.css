@@ -136,3 +136,19 @@ header p {display:none}
  .forecast-months strong {margin:0;font-size:14px}
  .forecast .recharts-xAxis text {font-size:10px}
 }
+
+.average-heading {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.average-heading h2 {margin:0}
+.average-switch {display:flex;background:var(--bg);padding:4px;border-radius:12px}
+.average-switch button {flex:1;min-height:38px;padding:8px 18px;color:var(--muted);font-size:14px}
+.average-switch button[aria-pressed=true] {background:var(--panel);color:var(--purple);font-weight:600;box-shadow:var(--shadow)}
+@media(max-width:600px){
+ .average-switch {width:100%}
+ .average-switch button {min-height:44px}
+}
+
+.balance-choice {display:flex;justify-content:flex-end;margin-bottom:12px}
+.balance-choice .average-switch {background:var(--line)}
+@media(min-width:1000px){
+ .investment-summary {grid-template-columns:repeat(3,minmax(0,1fr))}
+}

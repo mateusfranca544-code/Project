@@ -11,9 +11,9 @@ function history(...files:ReturnType<typeof sample>[]){
  return files.reduce((s,p)=>applyImport(s,planImport(s,p),'test.ofx','match'),emptyState());
 }
 const now='2026-12-18';
-test('no projection without a full calendar year',()=>{
+test('sem dados atuais nem ano anterior completo, mantém o gráfico vazio',()=>{
  assert.equal(forecast(emptyState(),'all',now),null);
- assert.equal(forecast(history(sample(2025,10,'1230'),sample(2026,50)),'all',now),null);
+ assert.equal(forecast(history(sample(2025,10,'1230')),'all',now),null);
 });
 test('one full year, partial prior data and December rollover',()=>{
  const s=history(sample(2024,100,'1101'),sample(2025,10));
@@ -33,6 +33,11 @@ test('latest two years, real balances, accumulated monthly means and account sco
 test('uses actual balance but excludes investment outflows from estimates',()=>{
  const s=history(sample(2025,-10));
  s.transactions[0].kind='aplicação';
+ const adjusted=forecast(s,'all',now)!;
+ assert.equal(adjusted.current,-5000);
+ assert.equal(adjusted.future[0].estimate,-5000);
+ assert.equal(adjusted.future[1].estimate,-7000);
+ s.settings.balanceMode='bank';
  const result=forecast(s,'all',now)!;
  assert.equal(result.current,-6000);
  assert.equal(result.future[0].estimate,-6000);
@@ -67,4 +72,25 @@ test('mostra a seção mesmo sem dados, com três meses sem estimativa e saldo o
  assert.match(html,/R\$\s*0,00/);
  state.settings.hidden=true;
  assert.doesNotMatch(render(),/R\$/);
+});
+
+test('só 2026: usa os meses encerrados disponíveis e ignora o mês em curso na média',()=>{
+ const s=history(sample(2026,10,'0331'));
+ const result=forecast(s,'all','2026-03-15')!;
+ assert.equal(result.current,6000);
+ assert.match(result.method,/2 meses encerrados/);
+ assert.deepEqual(result.future.map(m=>m.estimate),[7500,9000,10500]);
+ assert.deepEqual(forecast(s,'all',now)!.future.map(m=>m.estimate),[8000,10000,12000]);
+});
+test('média diária proporcional aos dias dos próximos meses, sem movimentos futuros',()=>{
+ const result=forecast(history(sample(2026,-10)),'all','2026-01-10')!;
+ assert.match(result.method,/diária/);
+ assert.equal(result.current,-1000);
+ assert.deepEqual(result.future.map(m=>m.estimate),[-3800,-6900,-9900]);
+});
+test('média diária na virada do ano e fevereiro bissexto',()=>{
+ const s=history(sample(2027,10));
+ s.transactions=[{...s.transactions[0],date:'2027-12-01'}];
+ const result=forecast(s,'all','2027-12-10')!;
+ assert.deepEqual(result.future.map(m=>m.estimate),[4100,7000,10100]);
 });

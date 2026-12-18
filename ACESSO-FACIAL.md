@@ -21,7 +21,7 @@ Um cofre antigo que já tenha biometria cadastrada passa ao modo exclusivo após
 
 ## Prévia e teste
 
-A interface normal está em `http://127.0.0.1:4173/`. Uma demonstração isolada com dados exclusivamente fictícios está em `http://127.0.0.1:4173/?demo=1`; esse modo não lê nem desbloqueia o cofre real.
+A interface normal está em `http://127.0.0.1:4173/`.
 
 Testes automatizados verificaram: criação sem chave de senha, abertura biométrica, backup com a credencial, rejeição de senha, bloqueio sem PRF e preservação do formato antigo. O autenticador é simulado nesses testes. O Face ID real ainda precisa ser validado no iPhone do usuário.
 

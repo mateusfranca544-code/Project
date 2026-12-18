@@ -5,7 +5,7 @@ export type Rule={id:string;term:string;category:string;kind:Kind};
 export type Tx={payee?:string;id:string;account:string;date:string;amount:number;description:string;fitid:string;category:string;kind:Kind;note:string;manual:boolean;sources:string[]};
 export type Account={id:string;name:string;opening:number;openingDate:string;inferred:boolean};
 export type ImportLog={id:string;file:string;date:string;account:string;start:string;end:string;ledger:number|null;asof:string;net:number;count:number;added:number;duplicates:number;ambiguous:number};
-export type State={personLinks?:{person:string;category:string}[];version:1;accounts:Account[];transactions:Tx[];categories:Category[];rules:Rule[];imports:ImportLog[];settings:{name:string;theme:string;carry:boolean;hidden:boolean;autoCategory:boolean;lockMinutes:number;backupDays:number;lastBackup:string;exportAuth:boolean;initialPeriod:string;lastStart:string;lastEnd:string}};
+export type State={personLinks?:{person:string;category:string}[];version:1;accounts:Account[];transactions:Tx[];categories:Category[];rules:Rule[];imports:ImportLog[];settings:{balanceMode?:'adjusted'|'bank';name:string;theme:string;carry:boolean;hidden:boolean;autoCategory:boolean;lockMinutes:number;backupDays:number;lastBackup:string;exportAuth:boolean;initialPeriod:string;lastStart:string;lastEnd:string}};
 export const uid=()=>crypto.randomUUID();
 export const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 export const normalize=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
@@ -111,14 +111,20 @@ export function flowTotals(rows:Tx[],categories:Category[]=[]){
  const outgoing=flowRows.filter(row=>row.amount<0).reduce((sum,row)=>sum-row.amount,0);
  return {flowRows,incoming,outgoing,flowNet:incoming-outgoing};
 }
-export function totals(s:State,start:string,end:string,carry=true,account='all') {
+export const balanceLabel=(s:State)=>s.settings.balanceMode==='bank'?'Saldo bancário':'Saldo ajustado';
+
+// Raw totals keep bank semantics for ledger checks. Views use the saved preference.
+export function displayTotals(s:State,start:string,end:string,carry=true,account='all'){
+ return totals(s,start,end,carry,account,s.settings.balanceMode!=='bank');
+}
+export function totals(s:State,start:string,end:string,carry=true,account='all',adjusted=false) {
  const all=s.transactions.filter(t=>account==='all'||t.account===account),rows=all.filter(t=>t.date>=start&&t.date<=end);
  const accounts=s.accounts.filter(a=>account==='all'||a.id===account);
- const initial=accounts.filter(a=>a.openingDate<=start).reduce((v,a)=>v+a.opening,0)+all.filter(t=>t.date<start).reduce((v,t)=>v+t.amount,0);
+ const initial=accounts.filter(a=>a.openingDate<=start).reduce((v,a)=>v+a.opening,0)+all.filter(t=>t.date<start&&(!adjusted||!isInvestment(t,s.categories))).reduce((v,t)=>v+t.amount,0);
  const duringOpening=accounts.filter(a=>a.openingDate>start&&a.openingDate<=end).reduce((v,a)=>v+a.opening,0);
  const flow=flowTotals(rows,s.categories),net=rows.reduce((sum,row)=>sum+row.amount,0);
  const operational=rows.filter(t=>isOperational(t,s.categories));const revenue=operational.filter(t=>t.amount>0).reduce((v,t)=>v+t.amount,0),expense=operational.filter(t=>t.amount<0).reduce((v,t)=>v-t.amount,0);
- return {rows,...flow,initial:carry?initial:0,duringOpening:carry?duringOpening:0,net,final:(carry?initial+duringOpening:0)+net,revenue,expense,saving:revenue?(revenue-expense)/revenue*100:null};
+ return {rows,...flow,balanceRows:adjusted?flow.flowRows:rows,netInvested:flow.flowNet-net,initial:carry?initial:0,duringOpening:carry?duringOpening:0,net,final:(carry?initial+duringOpening:0)+(adjusted?flow.flowNet:net),revenue,expense,saving:revenue?(revenue-expense)/revenue*100:null};
 }
 export function reconcile(s:State,i:ImportLog){const a=s.accounts.find(a=>a.id===i.account)!;if(i.ledger===null||i.asof!==i.end||a.openingDate>i.start)return {difference:null,provisional:true};const balance=a.opening+s.transactions.filter(t=>t.account===i.account&&t.date>=a.openingDate&&t.date<=i.asof).reduce((v,t)=>v+t.amount,0);return {difference:balance-i.ledger,provisional:a.inferred};}
 export function covered(s:State,start:string,end:string,account='all'){const accounts=s.accounts.filter(a=>account==='all'||a.id===account);if(!accounts.length)return false;return accounts.every(a=>{let cursor=start;for(const i of s.imports.filter(i=>i.account===a.id).sort((a,b)=>a.start.localeCompare(b.start))){if(i.end<cursor)continue;if(i.start>cursor)return false;const d=new Date(i.end+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1);cursor=d.toISOString().slice(0,10);if(cursor>end)return true;}return false;});}
@@ -134,6 +140,5 @@ export function validateState(v:unknown):asserts v is State {
  for(const t of s.transactions){const a=s.accounts.find(a=>a.id===t.account);if(!validDate(t.date)||!Number.isSafeInteger(t.amount)||Math.abs(t.amount)>1e13||typeof t.description!=='string'||(t.payee!==undefined&&typeof t.payee!=='string')||typeof t.note!=='string'||typeof t.fitid!=='string'||!a||t.date<a.openingDate||typeof t.manual!=='boolean'||!Array.isArray(t.sources)||(!t.manual&&!t.sources.length)||t.sources.some(id=>!s.imports.some(i=>i.id===id&&i.account===t.account))||!s.categories.some(c=>c.id===t.category)||!validKind(t.kind))throw Error('Backup contém movimentação inválida.');}
  for(const r of s.rules)if(typeof r.term!=='string'||!r.term.trim()||!validKind(r.kind)||!s.categories.some(c=>c.id===r.category))throw Error('Regra inválida.');
  if(s.personLinks!==undefined&&(!Array.isArray(s.personLinks)||s.personLinks.some(l=>!l||typeof l.person!=='string'||!l.person.trim()||l.category==='0'||!s.categories.some(c=>c.id===l.category))||new Set(s.personLinks.map(l=>l.person)).size!==s.personLinks.length))throw Error('Vínculo de categoria inválido.');
- const p=s.settings;if(typeof p.name!=='string'||!['light','dark','auto'].includes(p.theme)||!['último','mês','ano'].includes(p.initialPeriod)||!Number.isFinite(p.lockMinutes)||p.lockMinutes<1||p.lockMinutes>60||!Number.isFinite(p.backupDays)||p.backupDays<1||p.backupDays>365||[p.carry,p.hidden,p.autoCategory,p.exportAuth].some(v=>typeof v!=='boolean'))throw Error('Configurações inválidas.');safeAmounts(s);
+ const p=s.settings;if((p.balanceMode!==undefined&&p.balanceMode!=='bank'&&p.balanceMode!=='adjusted')||typeof p.name!=='string'||!['light','dark','auto'].includes(p.theme)||!['último','mês','ano'].includes(p.initialPeriod)||!Number.isFinite(p.lockMinutes)||p.lockMinutes<1||p.lockMinutes>60||!Number.isFinite(p.backupDays)||p.backupDays<1||p.backupDays>365||[p.carry,p.hidden,p.autoCategory,p.exportAuth].some(v=>typeof v!=='boolean'))throw Error('Configurações inválidas.');safeAmounts(s);
 }
-export function demoState(){const s=emptyState();s.accounts=[{id:'demo',name:'Conta demonstrativa',opening:350000,openingDate:'2026-01-01',inferred:false}];for(let m=1;m<=12;m++){for(const [day,description,amount,category] of [[5,'Salário • exemplo',680000,'1'],[6,'Supermercado • exemplo',-68450,'3'],[8,'Aluguel • exemplo',-180000,'6'],[12,'Restaurante • exemplo',-16800,'2'],[15,'Transporte • exemplo',-24500,'4'],[18,'Assinatura • exemplo',-5590,'8'],[22,'Farmácia • exemplo',-12790,'7'],[25,'Lazer • exemplo',-28000,'9']] as const){s.transactions.push({id:uid(),account:'demo',date:`2026-${String(m).padStart(2,'0')}-${day.toString().padStart(2,'0')}`,description,amount:amount+(amount<0?-(m%3)*1850:0),category,kind:'operacional',fitid:'',note:'Dado fictício',manual:true,sources:[]});}}return s;}

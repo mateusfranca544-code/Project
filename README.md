@@ -31,6 +31,6 @@ npm run build
 npm run preview
 ```
 
-A prévia local abre em `http://127.0.0.1:4173/`. O caminho `?demo=1` mostra somente dados fictícios em memória e não acessa o cofre real. O teste de OFX privado é opcional via variável `PRIVATE_OFX`; nunca adicione o arquivo ao repositório.
+A prévia local abre em `http://127.0.0.1:4173/`. O teste de OFX privado é opcional via variável `PRIVATE_OFX`. Nunca adicione o arquivo ao repositório.
 
 React, TypeScript, Vite, Dexie, Recharts, Web Crypto, WebAuthn e Service Worker. Consulte [VALIDACAO.md](VALIDACAO.md) para a validação da primeira versão.

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {emptyState,totals,flowTotals,isOperational,type Tx} from '../src/core';
+import {emptyState,displayTotals,totals,flowTotals,isOperational,type Tx} from '../src/core';
 import {effectiveKind} from '../src/investments';
 
 function legacyState(){
@@ -35,4 +35,28 @@ test('Regra antiga de categoria não faz aplicação voltar a ser despesa',()=>{
 test('Compras normais e descrições sem evidência não são removidas do fluxo',()=>{
  const s=legacyState();const row={...s.transactions[1],description:'Compra de curso',category:'0'};
  assert.equal(effectiveKind(row,s.categories),'operacional');assert.equal(flowTotals([row],s.categories).outgoing,10000);
+});
+
+test('saldo ajustado mantém aplicações anteriores fora do saldo acumulado',()=>{
+ const s=legacyState();
+ s.accounts[0].opening=2000000;
+ s.transactions[2].amount=-2000000;
+ s.transactions[3].date='2026-02-10';
+ const january=displayTotals(s,'2026-01-01','2026-01-31');
+ assert.equal(january.final,2090000);
+ assert.equal(january.netInvested,2000000);
+ const february=displayTotals(s,'2026-02-01','2026-02-28');
+ assert.equal(february.initial,january.final);
+ assert.equal(february.final,january.final);
+ assert.equal(february.netInvested,-20000);
+ assert.equal(february.balanceRows.length,0);
+ assert.equal(displayTotals(s,'2026-02-01','2026-02-28',false).final,0);
+ assert.equal(displayTotals(s,'2027-01-01','2027-12-31').initial,2090000);
+ s.settings.balanceMode='bank';
+ const bank=displayTotals(s,'2026-02-01','2026-02-28');
+ assert.equal(bank.initial,90000);
+ assert.equal(bank.final,110000);
+ assert.equal(bank.balanceRows.length,1);
+ assert.equal(bank.flowNet,february.flowNet);
+ assert.equal(bank.final,totals(s,'2026-02-01','2026-02-28').final);
 });
