@@ -73,14 +73,21 @@ export function applyImport(s:State,plan:Plan,file:string,ambiguousMode:'match'|
  safeAmounts(n);return n;
 }
 export function undoImport(s:State,id:string):State {const n=structuredClone(s);n.imports=n.imports.filter(i=>i.id!==id);n.transactions=n.transactions.map(t=>({...t,sources:t.sources.filter(x=>x!==id)})).filter(t=>t.manual||t.sources.length>0);for(const a of n.accounts.filter(a=>a.inferred)){const first=n.imports.filter(i=>i.account===a.id).sort((x,y)=>x.start.localeCompare(y.start))[0];a.opening=first&&first.ledger!==null&&first.asof===first.end?first.ledger-first.net:0;a.openingDate=first?.start||today();}return n;}
+export const isInvestment=(row:Pick<Tx,'kind'>)=>row.kind==='aplicação'||row.kind==='resgate';
+export function flowTotals(rows:Tx[]){
+ const flowRows=rows.filter(row=>!isInvestment(row));
+ const incoming=flowRows.filter(row=>row.amount>0).reduce((sum,row)=>sum+row.amount,0);
+ const outgoing=flowRows.filter(row=>row.amount<0).reduce((sum,row)=>sum-row.amount,0);
+ return {flowRows,incoming,outgoing,flowNet:incoming-outgoing};
+}
 export function totals(s:State,start:string,end:string,carry=true,account='all') {
  const all=s.transactions.filter(t=>account==='all'||t.account===account),rows=all.filter(t=>t.date>=start&&t.date<=end);
  const accounts=s.accounts.filter(a=>account==='all'||a.id===account);
  const initial=accounts.filter(a=>a.openingDate<=start).reduce((v,a)=>v+a.opening,0)+all.filter(t=>t.date<start).reduce((v,t)=>v+t.amount,0);
  const duringOpening=accounts.filter(a=>a.openingDate>start&&a.openingDate<=end).reduce((v,a)=>v+a.opening,0);
- const incoming=rows.filter(t=>t.amount>0).reduce((v,t)=>v+t.amount,0),outgoing=-rows.filter(t=>t.amount<0).reduce((v,t)=>v+t.amount,0);
+ const flow=flowTotals(rows),net=rows.reduce((sum,row)=>sum+row.amount,0);
  const operational=rows.filter(t=>t.kind==='operacional');const revenue=operational.filter(t=>t.amount>0).reduce((v,t)=>v+t.amount,0),expense=operational.filter(t=>t.amount<0).reduce((v,t)=>v-t.amount,0);
- return {rows,initial:carry?initial:0,duringOpening:carry?duringOpening:0,incoming,outgoing,net:incoming-outgoing,final:(carry?initial+duringOpening:0)+incoming-outgoing,revenue,expense,saving:revenue?(revenue-expense)/revenue*100:null};
+ return {rows,...flow,initial:carry?initial:0,duringOpening:carry?duringOpening:0,net,final:(carry?initial+duringOpening:0)+net,revenue,expense,saving:revenue?(revenue-expense)/revenue*100:null};
 }
 export function reconcile(s:State,i:ImportLog){const a=s.accounts.find(a=>a.id===i.account)!;if(i.ledger===null||i.asof!==i.end||a.openingDate>i.start)return {difference:null,provisional:true};const balance=a.opening+s.transactions.filter(t=>t.account===i.account&&t.date>=a.openingDate&&t.date<=i.asof).reduce((v,t)=>v+t.amount,0);return {difference:balance-i.ledger,provisional:a.inferred};}
 export function covered(s:State,start:string,end:string,account='all'){const accounts=s.accounts.filter(a=>account==='all'||a.id===account);if(!accounts.length)return false;return accounts.every(a=>{let cursor=start;for(const i of s.imports.filter(i=>i.account===a.id).sort((a,b)=>a.start.localeCompare(b.start))){if(i.end<cursor)continue;if(i.start>cursor)return false;const d=new Date(i.end+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1);cursor=d.toISOString().slice(0,10);if(cursor>end)return true;}return false;});}
