@@ -1,4 +1,4 @@
-import {investmentKind} from './investments';
+import {investmentKind,effectiveKind} from './investments';
 export type Kind = 'operacional'|'transferência'|'aplicação'|'resgate'|'estorno';
 export type Category={id:string;name:string;color:string;icon:string;parent:string};
 export type Rule={id:string;term:string;category:string;kind:Kind};
@@ -73,9 +73,10 @@ export function applyImport(s:State,plan:Plan,file:string,ambiguousMode:'match'|
  safeAmounts(n);return n;
 }
 export function undoImport(s:State,id:string):State {const n=structuredClone(s);n.imports=n.imports.filter(i=>i.id!==id);n.transactions=n.transactions.map(t=>({...t,sources:t.sources.filter(x=>x!==id)})).filter(t=>t.manual||t.sources.length>0);for(const a of n.accounts.filter(a=>a.inferred)){const first=n.imports.filter(i=>i.account===a.id).sort((x,y)=>x.start.localeCompare(y.start))[0];a.opening=first&&first.ledger!==null&&first.asof===first.end?first.ledger-first.net:0;a.openingDate=first?.start||today();}return n;}
-export const isInvestment=(row:Pick<Tx,'kind'>)=>row.kind==='aplicação'||row.kind==='resgate';
-export function flowTotals(rows:Tx[]){
- const flowRows=rows.filter(row=>!isInvestment(row));
+export const isInvestment=(row:Tx,categories:Category[]=[])=>['aplicação','resgate'].includes(effectiveKind(row,categories));
+export const isOperational=(row:Tx,categories:Category[]=[])=>effectiveKind(row,categories)==='operacional';
+export function flowTotals(rows:Tx[],categories:Category[]=[]){
+ const flowRows=rows.filter(row=>!isInvestment(row,categories));
  const incoming=flowRows.filter(row=>row.amount>0).reduce((sum,row)=>sum+row.amount,0);
  const outgoing=flowRows.filter(row=>row.amount<0).reduce((sum,row)=>sum-row.amount,0);
  return {flowRows,incoming,outgoing,flowNet:incoming-outgoing};
@@ -85,8 +86,8 @@ export function totals(s:State,start:string,end:string,carry=true,account='all')
  const accounts=s.accounts.filter(a=>account==='all'||a.id===account);
  const initial=accounts.filter(a=>a.openingDate<=start).reduce((v,a)=>v+a.opening,0)+all.filter(t=>t.date<start).reduce((v,t)=>v+t.amount,0);
  const duringOpening=accounts.filter(a=>a.openingDate>start&&a.openingDate<=end).reduce((v,a)=>v+a.opening,0);
- const flow=flowTotals(rows),net=rows.reduce((sum,row)=>sum+row.amount,0);
- const operational=rows.filter(t=>t.kind==='operacional');const revenue=operational.filter(t=>t.amount>0).reduce((v,t)=>v+t.amount,0),expense=operational.filter(t=>t.amount<0).reduce((v,t)=>v-t.amount,0);
+ const flow=flowTotals(rows,s.categories),net=rows.reduce((sum,row)=>sum+row.amount,0);
+ const operational=rows.filter(t=>isOperational(t,s.categories));const revenue=operational.filter(t=>t.amount>0).reduce((v,t)=>v+t.amount,0),expense=operational.filter(t=>t.amount<0).reduce((v,t)=>v-t.amount,0);
  return {rows,...flow,initial:carry?initial:0,duringOpening:carry?duringOpening:0,net,final:(carry?initial+duringOpening:0)+net,revenue,expense,saving:revenue?(revenue-expense)/revenue*100:null};
 }
 export function reconcile(s:State,i:ImportLog){const a=s.accounts.find(a=>a.id===i.account)!;if(i.ledger===null||i.asof!==i.end||a.openingDate>i.start)return {difference:null,provisional:true};const balance=a.opening+s.transactions.filter(t=>t.account===i.account&&t.date>=a.openingDate&&t.date<=i.asof).reduce((v,t)=>v+t.amount,0);return {difference:balance-i.ledger,provisional:a.inferred};}
