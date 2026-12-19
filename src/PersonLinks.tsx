@@ -24,7 +24,7 @@ export default function PersonLinks({state,busy,save}:Props){
  const options=state.categories.filter(c=>c.id!=='0');
  return <section className="panel wide person-links">
   <h2>Vincular categorias por pessoa</h2>
-  <p>Escolha uma categoria para os lançamentos sem categoria de todas as contas e períodos. Nos próximos OFX, o vínculo só será usado se as regras de importação não atribuírem uma categoria.</p>
+  <p>Escolha uma categoria para os lançamentos sem categoria de todas as contas e períodos. Nos próximos extratos, o vínculo só será usado se as regras de importação não atribuírem uma categoria.</p>
   <details open={groups.length>0}>
    <summary>Grupos pendentes ({groups.length})</summary>
    <p>Confira os nomes e as descrições antes de vincular. Pessoas com o mesmo nome podem aparecer juntas.</p>

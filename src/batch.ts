@@ -1,6 +1,6 @@
 import {type State,type Parsed,type Plan,planImport,applyImport,validateState,reconcile} from './core';
 
-export type BatchFile={id:string;name:string;parsed:Parsed};
+export type BatchFile={format?:"CSV"|"OFX";id:string;name:string;parsed:Parsed};
 export type Decisions=Record<string,'match'|'keep'|''>;
 export function prepareBatch(state:State,files:BatchFile[],decisions:Decisions={}){
   let next=structuredClone(state);
@@ -23,7 +23,7 @@ export function prepareBatch(state:State,files:BatchFile[],decisions:Decisions={
   return {next,entries:results,unresolved,added:results.reduce((v,e)=>v+e.log.added,0),duplicates:results.reduce((v,e)=>v+e.log.duplicates,0)};
 }
 export function confirmBatch(state:State,files:BatchFile[],decisions:Decisions={}){
-  if(!files.length)throw new Error('Selecione pelo menos um arquivo OFX.');
+  if(!files.length)throw new Error('Selecione pelo menos um extrato OFX ou CSV.');
   const result=prepareBatch(state,files,decisions);
   if(result.unresolved)throw new Error('Revise as coincidências antes de confirmar o lote.');
   return result;

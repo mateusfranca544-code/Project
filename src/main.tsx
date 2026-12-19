@@ -2,7 +2,7 @@ import React,{useState,useEffect,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
 import {CalendarDays,ChevronDown,LayoutDashboard,ArrowLeftRight,ChartNoAxesCombined,FileImage,Settings,Upload,ShieldCheck,Eye,EyeOff,Lock,Plus,Download,Wallet,ChevronRight,X,Search,Sun,Moon,CheckCircle2} from 'lucide-react';
 import {ResponsiveContainer,AreaChart,Area,XAxis,YAxis,Tooltip,CartesianGrid,BarChart,Bar,Legend,PieChart,Pie,Cell} from 'recharts';
-import {type State,type Tx,type Kind,type Plan,type Category,balanceLabel,emptyState,parseOFX,planImport,applyImport,undoImport,displayTotals,reconcile,covered,classify,normalize,cents,money,uid,today,validDate,safeAmounts,validateState} from './core';
+import {type State,type Tx,type Kind,type Plan,type Category,balanceLabel,emptyState,planImport,applyImport,undoImport,displayTotals,reconcile,covered,classify,normalize,cents,money,uid,today,validDate,safeAmounts,validateState} from './core';
 import {type Envelope,openDesktop,saveDesktop,clearDesktop,createVault,unlock,createBiometricVault,biometricOnly,readVault,storeVault,clearVault,saveState,unlockBiometric,portableBackup} from './vault';
 import {download,exportCSV,reportPNG,type ReportOptions} from './reports';
 import {type BatchFile,type Decisions,prepareBatch,confirmBatch} from './batch';
@@ -13,6 +13,7 @@ import './mobile.css';
 import './finance.css';
 import BalanceForecast from './BalanceForecast';
 import {annualCategoryAverages} from './annualCategoryAverages';
+import {parseStatement} from './statement';
 import PersonLinks from './PersonLinks';
 import ImportHistory from './ImportHistory';
 import {classifyInvestmentHistory,effectiveKind} from './investments';
@@ -29,7 +30,7 @@ function App(){
   try{return localStorage.getItem(ofxPreference)==='open';}
   catch{return false;}
  });
- const ofxLabel=ofxOpen?'Recolher importação OFX':'Mostrar importação OFX';
+ const ofxLabel=ofxOpen?'Recolher importação de extratos':'Mostrar importação de extratos';
  function toggleOfx(){
   setOfxOpen(!ofxOpen);
   try{localStorage.setItem(ofxPreference,ofxOpen?'closed':'open');}
@@ -79,11 +80,21 @@ function App(){
     if(file.size>10_000_000)throw Error('Limite de 10 MB por arquivo.');
     const buffer=await file.arrayBuffer();let text=new TextDecoder('utf-8').decode(buffer);
     if(text.includes('\ufffd'))text=new TextDecoder('windows-1252').decode(buffer);
-    selected.push({id:String(index),name:file.name,parsed:parseOFX(text)});
+    const destination=account!=='all'?account:'csv:default';
+    selected.push({id:String(index),name:file.name,...parseStatement(text,destination)});
    }catch(e){throw Error(`${file.name}: ${e instanceof Error?e.message:'Arquivo inválido.'} Nenhum arquivo foi salvo.`);}
   }
   const preview=prepareBatch(s,selected);
-  setBatchFiles(selected);setBatch(preview);setModal('Importar extratos');
+  setBatchFiles(selected);setBatch(preview);setModal('Importar extrato');
+ }
+ function changeCsvAccount(id:string,destination:string){
+  const files=batchFiles.map(file=>{
+   if(file.id!==id||file.format!=='CSV')return file;
+   const transactions=file.parsed.transactions.map(row=>({...row,account:destination}));
+   return {...file,parsed:{...file.parsed,account:destination,transactions}};
+  });
+  const preview=prepareBatch(s!,files);
+  setBatchFiles(files);setBatch(preview);setDecisions({});
  }
  function decideFile(id:string,value:string){
   const next={...decisions,[id]:value as 'match'|'keep'|''};
@@ -122,9 +133,9 @@ function App(){
  const monthData=[...months.values()];const categoryData=s.categories.map(c=>({name:c.name,color:c.color,value:-t.rows.filter(r=>isOperational(r,s.categories)&&r.category===c.id&&r.amount<0).reduce((sum,r)=>sum+r.amount,0)/100})).filter(x=>x.value>0).sort((a,b)=>b.value-a.value);
  const setSettings=async(p:Partial<State['settings']>)=>{const n=structuredClone(s);Object.assign(n.settings,p);await commit(n);};
  const tooltip=(v:unknown)=>s.settings.hidden?'••••••':money(Math.round(Number(v)*100));
- const miniTable=(rows:Tx[])=>rows.length?<div className="table-wrap transactions-table"><table><thead><tr><th>Movimentação</th><th>Categoria</th><th>Data</th><th className="right">Valor</th><th/></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><strong>{r.description}</strong><small>{r.manual?'Manual': 'OFX'} · {effectiveKind(r,s.categories)}{r.note?' · '+r.note:''}</small></td><td className="tx-category"><span className="category" style={{background:cat(r.category).color+'1c',color:cat(r.category).color}}>{cat(r.category).icon} {cat(r.category).name}</span></td><td className="tx-date">{fmtDate(r.date)}</td><td className={'right tx-amount '+(r.amount>0?'positive':'')}>{show(r.amount)}</td><td className="tx-edit"><button aria-label={'Editar '+r.description} onClick={()=>{setEdit(r);setModal('Editar movimentação');}}><ChevronRight size={19}/></button></td></tr>)}</tbody></table></div>:<div className="empty"><Wallet size={36}/><h3>Nenhuma movimentação neste período</h3><p>Importe seu OFX ou ajuste os filtros para começar.</p></div>;
+ const miniTable=(rows:Tx[])=>rows.length?<div className="table-wrap transactions-table"><table><thead><tr><th>Movimentação</th><th>Categoria</th><th>Data</th><th className="right">Valor</th><th/></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><strong>{r.description}</strong><small>{r.manual?'Manual':r.format||'OFX'} · {effectiveKind(r,s.categories)}{r.note?' · '+r.note:''}</small></td><td className="tx-category"><span className="category" style={{background:cat(r.category).color+'1c',color:cat(r.category).color}}>{cat(r.category).icon} {cat(r.category).name}</span></td><td className="tx-date">{fmtDate(r.date)}</td><td className={'right tx-amount '+(r.amount>0?'positive':'')}>{show(r.amount)}</td><td className="tx-edit"><button aria-label={'Editar '+r.description} onClick={()=>{setEdit(r);setModal('Editar movimentação');}}><ChevronRight size={19}/></button></td></tr>)}</tbody></table></div>:<div className="empty"><Wallet size={36}/><h3>Nenhuma movimentação neste período</h3><p>Importe seu extrato ou ajuste os filtros para começar.</p></div>;
  return <div className="app-shell"><aside><div className="brand"><span className="logo">m.</span><span>Minhas<br/>Finanças</span></div><span className="nav-label">MEU ESPAÇO</span><nav>{[['Visão geral',LayoutDashboard],['Movimentações',ArrowLeftRight],['Análises',ChartNoAxesCombined],['Relatórios',FileImage],['Configurações',Settings]].map(([name,Icon])=><button key={String(name)} className={tab===name?'active':''} aria-label={String(name)} aria-current={tab===name?'page':undefined} onClick={()=>{setTab(String(name));window.scrollTo({top:0});}}>{React.createElement(Icon)}<span>{name==='Visão geral'?'Início':name==='Movimentações'?'Extrato':name==='Configurações'?'Ajustes':String(name)}</span></button>)}</nav><div className="sidebar-bottom"><ShieldCheck size={22}/><strong>Privacidade em primeiro lugar</strong><p>{desktop?'Acesso direto neste navegador':'Cofre criptografado neste navegador'}</p>{!desktop&&<button onClick={lock}><Lock size={16}/>Bloquear cofre</button>}</div></aside><main><header><div><span className="eyebrow">{s.settings.name.toUpperCase()}</span><h1>{tab}</h1><p>{tab==='Visão geral'?'Um olhar tranquilo sobre a sua vida financeira.':tab==='Movimentações'?'Cada movimento, no seu lugar.':tab==='Análises'?'Entenda os caminhos do seu dinheiro.':tab==='Relatórios'?'Uma visão feita para guardar e compartilhar.':'Seu aplicativo, do seu jeito.'}</p></div><div className="header-actions"><button className="round" aria-label="Ocultar ou exibir valores" onClick={()=>run(()=>setSettings({hidden:!s.settings.hidden}))}>{s.settings.hidden?<EyeOff size={20}/>:<Eye size={20}/>}</button>
-   <button id="ofx-action" hidden={!ofxOpen} className="primary" aria-label="Importar arquivos OFX" onClick={()=>{setBatch(null);setBatchFiles([]);setDecisions({});setModal('Importar extratos');}}><Upload size={18}/>Importar OFX</button>
+   <button id="ofx-action" hidden={!ofxOpen} className="primary" aria-label="Importar extrato" onClick={()=>{setBatch(null);setBatchFiles([]);setDecisions({});setModal('Importar extrato');}}><Upload size={18}/>Importar extrato</button>
    <button className="round" aria-expanded={ofxOpen} aria-controls="ofx-action"
     aria-label={ofxLabel} title={ofxLabel} onClick={toggleOfx}>
     {ofxOpen?<ChevronRight size={20}/>:<Upload size={19}/>}
@@ -155,14 +166,25 @@ function App(){
  </>}
  <footer><span><ShieldCheck size={14}/> Dados locais e criptografados</span><span>Minhas Finanças · versão 1.2.4</span></footer></main>
  {modal&&<div className="modal-backdrop"><section className="modal" role="dialog" aria-modal="true" aria-label={modal}><div className="panel-heading"><h2>{modal.startsWith('Categoria:')?'Personalizar categoria':modal}</h2><button onClick={()=>setModal('')} aria-label="Fechar janela"><X/></button></div>{error&&<div className="alert error">{error}</div>}
- {modal==='Importar extratos'&&<>
-  <ImportHistory state={s}/><p>Selecione um ou vários extratos OFX. Tudo é conferido e processado neste dispositivo.</p>
-  <label className="dropzone"><Upload size={28}/><strong>{busy?'Conferindo arquivos…':'Selecionar arquivos OFX'}</strong><span>Até 50 arquivos · 10 MB por arquivo · 50 MB no total</span><input type="file" accept=".ofx" multiple hidden disabled={busy} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)run(()=>importFiles(files));}}/></label>
+ {modal==='Importar extrato'&&<>
+  <ImportHistory state={s}/><p>Selecione um ou vários extratos OFX ou CSV. O formato é identificado automaticamente. Tudo é conferido e processado neste dispositivo.</p>
+  <label className="dropzone"><Upload size={28}/><strong>{busy?'Conferindo arquivos…':'Selecionar extratos OFX ou CSV'}</strong><span>Até 50 arquivos · 10 MB por arquivo · 50 MB no total</span><input type="file" accept=".ofx,.csv" multiple hidden disabled={busy} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)run(()=>importFiles(files));}}/></label>
   {batch&&<>
    <div className="import-stats"><div><strong>{batch.entries.length}</strong>Arquivos</div><div><strong>{batch.added}</strong>Novos</div><div><strong>{batch.duplicates}</strong>Repetidos</div><div><strong>{batch.unresolved}</strong>A revisar</div></div>
    <p className="small">Duplicidades verificadas no histórico e entre os arquivos deste lote. Os números são provisórios enquanto houver coincidências a revisar.</p>
    <div className="batch-list">{batch.entries.map(({file,plan,log,balance})=><article className="batch-file" key={file.id}>
-    <h3>{file.name}</h3><small>{fmtDate(file.parsed.start)} a {fmtDate(file.parsed.end)}</small>
+    <h3>{file.name} · {file.format}</h3>
+    {file.format==='CSV'&&<>
+     <label>Conta de destino
+      <select disabled={busy} value={file.parsed.account} onChange={e=>run(()=>changeCsvAccount(file.id,e.target.value))}>
+       {!s.accounts.some(a=>a.id==='csv:default')&&<option value="csv:default">Nova conta para CSV</option>}
+       {s.accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
+       {batch.next.accounts.filter(a=>!s.accounts.some(old=>old.id===a.id)&&a.id!=='csv:default').map(a=><option key={a.id} value={a.id}>{a.name} (OFX deste lote)</option>)}
+      </select>
+     </label>
+     <p className="small">Confira a conta e os valores antes de confirmar. Os CSVs com destino “Nova conta para CSV” vão para a mesma conta.</p>
+     {file.parsed.transactions.slice(0,3).map((t,i)=><small key={i}>{fmtDate(t.date)} · {t.description} · {show(t.amount)}</small>)}
+    </>}<small>{fmtDate(file.parsed.start)} a {fmtDate(file.parsed.end)}</small>
     <p>{log.added} novos · {log.duplicates} repetidos</p>
     <small>Saldo do extrato: {file.parsed.ledger===null?'não informado':show(file.parsed.ledger)}</small>
     <small>{balance.difference===null?'Saldo não verificável neste período.':balance.difference!==0?'Diferença a conferir: '+show(balance.difference):balance.provisional?'Fecha com abertura inferida; confirme o saldo inicial com o banco.':'Saldo conferido com a abertura informada.'}</small>
@@ -185,10 +207,56 @@ function App(){
 }
 function CategoryForm({s,id,save}:{s:State;id:string;save:(c:Category)=>void}){const c=s.categories.find(c=>c.id===id);return <form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);save({id:c?.id||uid(),name:field(f,'name'),color:field(f,'color'),icon:field(f,'icon'),parent:field(f,'parent')});}}><label>Nome<input name="name" defaultValue={c?.name} required maxLength={60}/></label><div className="form-row"><label>Cor<input name="color" type="color" defaultValue={c?.color||'#8875df'}/></label><label>Ícone ou emoji<input name="icon" defaultValue={c?.icon||'○'} maxLength={4}/></label></div><label>Categoria principal<select name="parent" defaultValue={c?.parent||''}><option value="">Nenhuma (categoria principal)</option>{s.categories.filter(x=>x.id!==id&&!x.parent&&!s.categories.some(child=>child.parent===id)).map(x=><option value={x.id} key={x.id}>{x.name}</option>)}</select></label><button className="primary full">Salvar categoria</button></form>;}
 function Analytics({s,t,start,end,account,data,show,tooltip,openMonth}:{s:State;t:ReturnType<typeof displayTotals>;start:string;end:string;account:string;data:any[];show:(n:number)=>string;tooltip:(v:unknown)=>string;openMonth:(m:string)=>void}){
+ const [showIncome,setShowIncome]=useState(false);
  const [annualAverage,setAnnualAverage]=useState(false);
  const firstYear=start.slice(0,4),lastYear=end.slice(0,4);
  const annualValues=annualAverage?annualCategoryAverages(s,start,end,account):null;
- const months=Math.max(1,(Number(end.slice(0,4))-Number(start.slice(0,4)))*12+Number(end.slice(5,7))-Number(start.slice(5,7))+1);const duration=(Date.parse(end)-Date.parse(start))/86400000+1,previousEnd=new Date(Date.parse(start)-86400000).toISOString().slice(0,10),previousStart=new Date(Date.parse(start)-duration*86400000).toISOString().slice(0,10),previous=displayTotals(s,previousStart,previousEnd,false,account);const expenses=t.rows.filter(r=>r.amount<0&&isOperational(r,s.categories)).sort((a,b)=>a.amount-b.amount),groups=new Map<string,{total:number;months:Set<string>;count:number}>();expenses.forEach(r=>{const name=normalize(r.description),g=groups.get(name)||{total:0,months:new Set<string>(),count:0};g.total-=r.amount;g.months.add(r.date.slice(0,7));g.count++;groups.set(name,g);});const years=[...new Set(s.transactions.map(t=>t.date.slice(0,4)))].sort();let daily=t.initial;const dailyMap=new Map<string,number>();const days=[...new Set([...t.rows.map(r=>r.date),...s.accounts.filter(a=>(account==='all'||a.id===account)&&a.openingDate>start&&a.openingDate<=end).map(a=>a.openingDate)])].sort();days.forEach(d=>{daily+=t.balanceRows.filter(r=>r.date===d).reduce((v,r)=>v+r.amount,0)+s.accounts.filter(a=>(account==='all'||a.id===account)&&a.openingDate===d&&d>start).reduce((v,a)=>v+(s.settings.carry?a.opening:0),0);dailyMap.set(d,daily/100);});return <div className="analytics-grid"><section className="panel wide"><h2>Receitas e despesas mensais</h2><p className="small">Aplicações, resgates e transferências ficam fora deste gráfico.</p><ResponsiveContainer width="100%" height={290}><BarChart data={data}><CartesianGrid vertical={false} stroke="var(--line)"/><XAxis dataKey="month"/><YAxis hide={s.settings.hidden}/><Tooltip formatter={tooltip}/><Legend/><Bar name="Receitas" dataKey="receitas" fill="var(--chart-blue)" maxBarSize={18} radius={[6,6,2,2]}/><Bar name="Despesas" dataKey="despesas" fill="var(--chart-navy)" maxBarSize={18} radius={[6,6,2,2]}/></BarChart></ResponsiveContainer></section><section className="panel"><h2>Indicadores do período</h2>{[['Média mensal de receitas',show(Math.round(t.revenue/months))],['Média mensal de despesas',show(Math.round(t.expense/months))],['Maior entrada',show(Math.max(0,...t.flowRows.map(r=>r.amount)))],['Maior saída',show(-Math.min(0,...t.flowRows.map(r=>r.amount)))],['Movimentações',String(t.rows.length)],['Resultado do fluxo',show(t.flowNet)]].map(([label,v])=><div className="metric-row" key={label}><span>{label}</span><strong>{v}</strong></div>)}<p className="small">Médias divididas pelos {months} meses civis abrangidos. Meses sem dados não significam ausência de gastos.</p></section><section className="panel"><h2>Comparação de períodos</h2><p>Anterior: {fmtDate(previousStart)} a {fmtDate(previousEnd)} (mesma duração)</p><div className="metric-row"><span>Resultado anterior</span><strong>{show(previous.flowNet)}</strong></div><div className="metric-row"><span>Resultado atual</span><strong>{show(t.flowNet)}</strong></div><div className="metric-row"><span>Variação em reais</span><strong>{show(t.flowNet-previous.flowNet)}</strong></div><div className="hint">{covered(s,start,end,account)&&covered(s,previousStart,previousEnd,account)?'Intervalos cobertos pelos extratos.':'Comparação parcial: faltam extratos em um ou nos dois períodos.'}</div></section><section className="panel wide"><h2>Evolução diária do saldo</h2><ResponsiveContainer width="100%" height={240}><AreaChart data={[...dailyMap].map(([date,saldo])=>({date,saldo}))}><XAxis dataKey="date" tickFormatter={d=>d.slice(8)+'/'+d.slice(5,7)}/><YAxis hide={s.settings.hidden}/><Tooltip formatter={tooltip}/><Area dataKey="saldo" name="Saldo" stroke="var(--chart-blue)" fill="var(--chart-wash)"/></AreaChart></ResponsiveContainer></section><details className="panel wide monthly-flow" open><summary><h2>Fluxo mensal</h2><ChevronDown size={20} aria-hidden="true"/></summary><p>Entradas, saídas e resultado excluem aplicações e resgates. {s.settings.balanceMode==='bank'?'O saldo bancário inclui esses movimentos.':'O saldo ajustado também exclui esses movimentos dos meses anteriores.'} Selecione um mês para consultar os lançamentos.</p><div className="table-wrap"><table><thead><tr><th>Mês</th><th>Entradas</th><th>Saídas</th><th>Resultado</th><th>{balanceLabel(s)}</th></tr></thead><tbody>{data.map(m=><tr key={m.month}><td data-label="Mês"><button className="text-button" onClick={()=>openMonth(m.month)}>{m.month}</button></td><td data-label="Entradas">{show(Math.round(m.entradas*100))}</td><td data-label="Saídas">{show(Math.round(m.saidas*100))}</td><td data-label="Resultado">{show(Math.round((m.entradas-m.saidas)*100))}</td><td data-label={balanceLabel(s)}>{show(Math.round(m.saldo*100))}</td></tr>)}<tr><th data-label="Mês">Total do período</th><th data-label="Entradas">{show(t.incoming)}</th><th data-label="Saídas">{show(t.outgoing)}</th><th data-label="Resultado">{show(t.flowNet)}</th><th data-label={balanceLabel(s)}>{show(t.final)}</th></tr></tbody></table></div></details><section className="panel wide"><h2>Resumo anual</h2><p>Fluxo sem aplicações e resgates. {s.settings.balanceMode==='bank'?'Saldos com aplicações e resgates.':'Saldos sem aplicações e resgates.'}</p><div className="table-wrap"><table><thead><tr><th>Ano</th><th>Saldo anterior</th><th>Entradas</th><th>Saídas</th><th>Resultado</th><th>{balanceLabel(s)}</th></tr></thead><tbody>{years.map(y=>{const v=displayTotals(s,y+'-01-01',y+'-12-31',true,account);return <tr key={y}><td data-label="Ano">{y}</td><td data-label="Saldo anterior">{show(v.initial)}</td><td data-label="Entradas">{show(v.incoming)}</td><td data-label="Saídas">{show(v.outgoing)}</td><td data-label="Resultado">{show(v.flowNet)}</td><td data-label={balanceLabel(s)}>{show(v.final)}</td></tr>;})}</tbody></table></div></section><section className="panel"><h2>Maiores despesas</h2>{expenses.slice(0,8).map(r=><div className="metric-row" key={r.id}><span>{r.description}<small>{fmtDate(r.date)}</small></span><strong>{show(-r.amount)}</strong></div>)}</section><section className="panel"><h2>Estabelecimentos e recorrências</h2><p className="small">Agrupados pela descrição exata normalizada. Recorrência é uma sugestão quando aparece em dois ou mais meses.</p>{[...groups].sort((a,b)=>b[1].total-a[1].total).slice(0,8).map(([name,g])=><div className="metric-row" key={name}><span>{name}<small>{g.count} registros{g.months.size>=2?' · possível recorrência':''}</small></span><strong>{show(g.total)}</strong></div>)}</section><section className="panel wide">
+ const months=Math.max(1,(Number(end.slice(0,4))-Number(start.slice(0,4)))*12+Number(end.slice(5,7))-Number(start.slice(5,7))+1);const duration=(Date.parse(end)-Date.parse(start))/86400000+1,previousEnd=new Date(Date.parse(start)-86400000).toISOString().slice(0,10),previousStart=new Date(Date.parse(start)-duration*86400000).toISOString().slice(0,10),previous=displayTotals(s,previousStart,previousEnd,false,account);
+ const operational=t.rows.filter(r=>isOperational(r,s.categories));
+ const expenses=operational.filter(r=>r.amount<0).sort((a,b)=>a.amount-b.amount);
+ const categoryRows=s.categories.map(category=>{
+  const value=annualValues?annualValues.get(category.id)??0:Math.round(-expenses.filter(t=>t.category===category.id).reduce((sum,t)=>sum+t.amount,0)/months);
+  return {category,value};
+ }).filter(row=>row.value!==0);
+ const categoryTotal=categoryRows.reduce((sum,row)=>sum+row.value,0);
+ const ranking=showIncome?operational.filter(r=>r.amount>0).sort((a,b)=>b.amount-a.amount):expenses;
+ const groups=new Map<string,{name:string;incoming:boolean;total:number;months:Set<string>;count:number}>();
+ for(const row of t.flowRows){
+  if(!row.amount)continue;
+  const name=normalize(row.description),incoming=row.amount>0;
+  const key=(incoming?'+':'-')+name;
+  const group=groups.get(key)??{name,incoming,total:0,months:new Set<string>(),count:0};
+  group.total+=Math.abs(row.amount);
+  group.months.add(row.date.slice(0,7));
+  group.count++;
+  groups.set(key,group);
+ }
+ const years=[...new Set(s.transactions.map(t=>t.date.slice(0,4)))].sort();let daily=t.initial;const dailyMap=new Map<string,number>();const days=[...new Set([...t.rows.map(r=>r.date),...s.accounts.filter(a=>(account==='all'||a.id===account)&&a.openingDate>start&&a.openingDate<=end).map(a=>a.openingDate)])].sort();days.forEach(d=>{daily+=t.balanceRows.filter(r=>r.date===d).reduce((v,r)=>v+r.amount,0)+s.accounts.filter(a=>(account==='all'||a.id===account)&&a.openingDate===d&&d>start).reduce((v,a)=>v+(s.settings.carry?a.opening:0),0);dailyMap.set(d,daily/100);});return <div className="analytics-grid"><section className="panel wide"><h2>Receitas e despesas mensais</h2><p className="small">Aplicações, resgates e transferências ficam fora deste gráfico.</p><ResponsiveContainer width="100%" height={290}><BarChart data={data}><CartesianGrid vertical={false} stroke="var(--line)"/><XAxis dataKey="month"/><YAxis hide={s.settings.hidden}/><Tooltip formatter={tooltip}/><Legend/><Bar name="Receitas" dataKey="receitas" fill="var(--chart-blue)" maxBarSize={18} radius={[6,6,2,2]}/><Bar name="Despesas" dataKey="despesas" fill="var(--chart-navy)" maxBarSize={18} radius={[6,6,2,2]}/></BarChart></ResponsiveContainer></section><section className="panel"><h2>Indicadores do período</h2>{[['Média mensal de receitas',show(Math.round(t.revenue/months))],['Média mensal de despesas',show(Math.round(t.expense/months))],['Maior entrada',show(Math.max(0,...t.flowRows.map(r=>r.amount)))],['Maior saída',show(-Math.min(0,...t.flowRows.map(r=>r.amount)))],['Movimentações',String(t.rows.length)],['Resultado do fluxo',show(t.flowNet)]].map(([label,v])=><div className="metric-row" key={label}><span>{label}</span><strong>{v}</strong></div>)}<p className="small">Médias divididas pelos {months} meses civis abrangidos. Meses sem dados não significam ausência de gastos.</p></section><section className="panel"><h2>Comparação de períodos</h2><p>Anterior: {fmtDate(previousStart)} a {fmtDate(previousEnd)} (mesma duração)</p><div className="metric-row"><span>Resultado anterior</span><strong>{show(previous.flowNet)}</strong></div><div className="metric-row"><span>Resultado atual</span><strong>{show(t.flowNet)}</strong></div><div className="metric-row"><span>Variação em reais</span><strong>{show(t.flowNet-previous.flowNet)}</strong></div><div className="hint">{covered(s,start,end,account)&&covered(s,previousStart,previousEnd,account)?'Intervalos cobertos pelos extratos.':'Comparação parcial: faltam extratos em um ou nos dois períodos.'}</div></section><section className="panel wide"><h2>Evolução diária do saldo</h2><ResponsiveContainer width="100%" height={240}><AreaChart data={[...dailyMap].map(([date,saldo])=>({date,saldo}))}><XAxis dataKey="date" tickFormatter={d=>d.slice(8)+'/'+d.slice(5,7)}/><YAxis hide={s.settings.hidden}/><Tooltip formatter={tooltip}/><Area dataKey="saldo" name="Saldo" stroke="var(--chart-blue)" fill="var(--chart-wash)"/></AreaChart></ResponsiveContainer></section><details className="panel wide monthly-flow" open><summary><h2>Fluxo mensal</h2><ChevronDown size={20} aria-hidden="true"/></summary><p>Entradas, saídas e resultado excluem aplicações e resgates. {s.settings.balanceMode==='bank'?'O saldo bancário inclui esses movimentos.':'O saldo ajustado também exclui esses movimentos dos meses anteriores.'} Selecione um mês para consultar os lançamentos.</p><div className="table-wrap"><table><thead><tr><th>Mês</th><th>Entradas</th><th>Saídas</th><th>Resultado</th><th>{balanceLabel(s)}</th></tr></thead><tbody>{data.map(m=><tr key={m.month}><td data-label="Mês"><button className="text-button" onClick={()=>openMonth(m.month)}>{m.month}</button></td><td data-label="Entradas">{show(Math.round(m.entradas*100))}</td><td data-label="Saídas">{show(Math.round(m.saidas*100))}</td><td data-label="Resultado">{show(Math.round((m.entradas-m.saidas)*100))}</td><td data-label={balanceLabel(s)}>{show(Math.round(m.saldo*100))}</td></tr>)}<tr><th data-label="Mês">Total do período</th><th data-label="Entradas">{show(t.incoming)}</th><th data-label="Saídas">{show(t.outgoing)}</th><th data-label="Resultado">{show(t.flowNet)}</th><th data-label={balanceLabel(s)}>{show(t.final)}</th></tr></tbody></table></div></details><section className="panel wide"><h2>Resumo anual</h2><p>Fluxo sem aplicações e resgates. {s.settings.balanceMode==='bank'?'Saldos com aplicações e resgates.':'Saldos sem aplicações e resgates.'}</p><div className="table-wrap"><table><thead><tr><th>Ano</th><th>Saldo anterior</th><th>Entradas</th><th>Saídas</th><th>Resultado</th><th>{balanceLabel(s)}</th></tr></thead><tbody>{years.map(y=>{const v=displayTotals(s,y+'-01-01',y+'-12-31',true,account);return <tr key={y}><td data-label="Ano">{y}</td><td data-label="Saldo anterior">{show(v.initial)}</td><td data-label="Entradas">{show(v.incoming)}</td><td data-label="Saídas">{show(v.outgoing)}</td><td data-label="Resultado">{show(v.flowNet)}</td><td data-label={balanceLabel(s)}>{show(v.final)}</td></tr>;})}</tbody></table></div></section><section className="panel">
+  <div className="average-heading">
+   <h2>Maiores {showIncome?'receitas':'despesas'}</h2>
+   <div className="average-switch" role="group" aria-label="Tipo de movimentação no ranking">
+    <button type="button" aria-pressed={!showIncome} onClick={()=>setShowIncome(false)}>Despesas</button>
+    <button type="button" aria-pressed={showIncome} onClick={()=>setShowIncome(true)}>Receitas</button>
+   </div>
+  </div>
+  {!ranking.length&&<p className="empty">Sem {showIncome?'receitas':'despesas'} operacionais no período.</p>}
+  {ranking.slice(0,8).map(r=><div className="metric-row" key={r.id}>
+   <span>{r.description}<small>{fmtDate(r.date)}</small></span>
+   <strong style={{color:showIncome?'var(--credit)':'var(--debit)'}}>{show(Math.abs(r.amount))}</strong>
+  </div>)}
+ </section><section className="panel"><h2>Estabelecimentos e recorrências</h2>
+  <div className="flow-legend">
+   <span style={{color:'var(--credit)'}}>● Entradas</span>
+   <span style={{color:'var(--debit)'}}>● Saídas</span>
+  </div>
+  <p className="small">Valores agrupados por descrição e tipo de movimento. A repetição em dois ou mais meses indica uma possível recorrência.</p>
+  {!groups.size&&<p className="empty">Sem entradas ou saídas no período.</p>}
+  {[...groups].sort((a,b)=>b[1].total-a[1].total).slice(0,8).map(([key,g])=>
+   <div className="metric-row" key={key}>
+    <span>{g.name}<small>{g.count} {g.count===1?'registro':'registros'}{g.months.size>=2?' · possível recorrência':''}</small></span>
+    <strong style={{color:g.incoming?'var(--credit)':'var(--debit)'}}>{g.incoming?'+':'−'} {show(g.total)}</strong>
+   </div>)}
+ </section><section className="panel wide">
   <div className="average-heading">
    <h2>Média {annualAverage?'anual':'mensal'} por categoria</h2>
    <div className="average-switch" role="group" aria-label="Período da média por categoria">
@@ -201,11 +269,13 @@ function Analytics({s,t,start,end,account,data,show,tooltip,openMonth}:{s:State;
     ?'Total de despesas operacionais de janeiro a dezembro de '+firstYear+'.'
     :'Média das despesas operacionais de janeiro a dezembro de cada ano, de '+firstYear+' a '+lastYear+'.'
    :'Despesas operacionais divididas por '+months+(months===1?' mês':' meses')+' do período selecionado, incluindo meses parciais.'}</p>
-  {!(annualValues?annualValues.size:expenses.length)&&<p className="empty">Sem despesas operacionais no período.</p>}
-  {s.categories.map(c=>{
-   const value=annualValues?annualValues.get(c.id):Math.round(-expenses.filter(t=>t.category===c.id).reduce((v,t)=>v+t.amount,0)/months);
-   return value?<div className="metric-row" key={c.id}><span>{c.icon} {c.name}</span><strong>{show(value)}</strong></div>:null;
-  })}</section></div>;}
+  {!categoryRows.length&&<p className="empty">Sem despesas operacionais no período.</p>}
+  {categoryRows.map(({category,value})=><div className="metric-row" key={category.id}>
+   <span>{category.icon} {category.name}</span><strong>{show(value)}</strong>
+  </div>)}
+  <div className="metric-row category-total">
+   <span>{annualAverage?'Total anual':'Total mensal'}</span><strong>{show(categoryTotal)}</strong>
+  </div></section></div>;}
 const root=createRoot(document.getElementById('root')!);
 const launch=document.getElementById('launch');
 const showApp=()=>root.render(<AppErrorBoundary><App/></AppErrorBoundary>);

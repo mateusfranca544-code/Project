@@ -2,7 +2,7 @@ import {investmentKind,effectiveKind} from './investments';
 export type Kind = 'operacional'|'transferência'|'aplicação'|'resgate'|'estorno';
 export type Category={id:string;name:string;color:string;icon:string;parent:string};
 export type Rule={id:string;term:string;category:string;kind:Kind};
-export type Tx={payee?:string;id:string;account:string;date:string;amount:number;description:string;fitid:string;category:string;kind:Kind;note:string;manual:boolean;sources:string[]};
+export type Tx={format?:"CSV"|"OFX";payee?:string;id:string;account:string;date:string;amount:number;description:string;fitid:string;category:string;kind:Kind;note:string;manual:boolean;sources:string[]};
 export type Account={id:string;name:string;opening:number;openingDate:string;inferred:boolean};
 export type ImportLog={id:string;file:string;date:string;account:string;start:string;end:string;ledger:number|null;asof:string;net:number;count:number;added:number;duplicates:number;ambiguous:number};
 export type State={personLinks?:{person:string;category:string}[];version:1;accounts:Account[];transactions:Tx[];categories:Category[];rules:Rule[];imports:ImportLog[];settings:{balanceMode?:'adjusted'|'bank';name:string;theme:string;carry:boolean;hidden:boolean;autoCategory:boolean;lockMinutes:number;backupDays:number;lastBackup:string;exportAuth:boolean;initialPeriod:string;lastStart:string;lastEnd:string}};
@@ -79,7 +79,7 @@ export function planImport(s:State,p:Parsed):Plan {
  for(const row of p.transactions){
   if(row.fitid){const key=row.account+'|'+row.fitid;const prior=seen.get(key);if(prior){if(fingerprint(prior)!==fingerprint(row))throw Error('FITID repetido com conteúdo divergente no arquivo.');internalDuplicates++;continue;}seen.set(key,row);
    const old=s.transactions.find(t=>t.account===row.account&&t.fitid===row.fitid);if(old){if(fingerprint(old)!==fingerprint(row))throw Error('Conflito: identificador bancário existente com data, valor ou descrição diferente.');duplicates.push(old);used.add(old.id);continue;}}
-  const candidate=s.transactions.find(t=>!used.has(t.id)&&!t.manual&&(!row.fitid||!t.fitid)&&fingerprint(t)===fingerprint(row));
+  const candidate=s.transactions.find(t=>!used.has(t.id)&&!t.manual&&(!row.fitid||!t.fitid||(row.format??"OFX")!==(t.format??"OFX"))&&fingerprint(t)===fingerprint(row));
   if(candidate){ambiguous.push({row,existing:candidate});used.add(candidate.id);}else newRows.push(row);
  }
  return {parsed:p,newRows,duplicates,ambiguous,internalDuplicates};
@@ -128,7 +128,7 @@ export function totals(s:State,start:string,end:string,carry=true,account='all',
 }
 export function reconcile(s:State,i:ImportLog){const a=s.accounts.find(a=>a.id===i.account)!;if(i.ledger===null||i.asof!==i.end||a.openingDate>i.start)return {difference:null,provisional:true};const balance=a.opening+s.transactions.filter(t=>t.account===i.account&&t.date>=a.openingDate&&t.date<=i.asof).reduce((v,t)=>v+t.amount,0);return {difference:balance-i.ledger,provisional:a.inferred};}
 export function covered(s:State,start:string,end:string,account='all'){const accounts=s.accounts.filter(a=>account==='all'||a.id===account);if(!accounts.length)return false;return accounts.every(a=>{let cursor=start;for(const i of s.imports.filter(i=>i.account===a.id).sort((a,b)=>a.start.localeCompare(b.start))){if(i.end<cursor)continue;if(i.start>cursor)return false;const d=new Date(i.end+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1);cursor=d.toISOString().slice(0,10);if(cursor>end)return true;}return false;});}
-export function csv(rows:Tx[],s:State){const q=(v:unknown)=>'"'+String(v).replace(/^[=+@\-\t\r]/,"'$&").replaceAll('"','""')+'"';return '\ufeff'+[['Data','Descrição','Valor BRL','Natureza','Categoria','Observação','Origem'],...rows.map(t=>[t.date,t.description,(t.amount/100).toFixed(2).replace('.',','),t.kind,s.categories.find(c=>c.id===t.category)?.name,t.note,t.manual?'Manual':'OFX'])].map(r=>r.map(q).join(';')).join('\r\n');}
+export function csv(rows:Tx[],s:State){const q=(v:unknown)=>'"'+String(v).replace(/^[=+@\-\t\r]/,"'$&").replaceAll('"','""')+'"';return '\ufeff'+[['Data','Descrição','Valor BRL','Natureza','Categoria','Observação','Origem'],...rows.map(t=>[t.date,t.description,(t.amount/100).toFixed(2).replace('.',','),t.kind,s.categories.find(c=>c.id===t.category)?.name,t.note,t.manual?'Manual':t.format||'OFX'])].map(r=>r.map(q).join(';')).join('\r\n');}
 export function validateState(v:unknown):asserts v is State {
  const s=v as State;if(!s||s.version!==1||!Array.isArray(s.transactions)||!Array.isArray(s.accounts)||!Array.isArray(s.categories)||!s.categories.length||!Array.isArray(s.imports)||!Array.isArray(s.rules)||!s.settings)throw Error('Backup incompatível.');
  const unique=(rows:{id:string}[])=>rows.every(r=>r&&typeof r.id==='string')&&new Set(rows.map(r=>r.id)).size===rows.length;
